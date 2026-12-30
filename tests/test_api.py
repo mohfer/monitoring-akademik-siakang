@@ -10,7 +10,6 @@ Tests cover:
 import pytest
 import sys
 import os
-import json
 import tempfile
 import shutil
 
@@ -19,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi.testclient import TestClient
 from server.main import app
-from server.database import init_db, get_db_connection
+from server.database import init_db
 
 
 @pytest.fixture(scope="function")
