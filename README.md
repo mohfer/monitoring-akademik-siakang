@@ -3,9 +3,7 @@
 <br>
 
 <div align="center">
-   <img src="./assets/preview-dashboard.png" alt="Preview Dashboard Light Mode" style="border-radius: 12px; max-width: 80%; border: 1px solid #e5e7eb;" />
-   <br><br>
-   <img src="./assets/preview-dashboard-dark.png" alt="Preview Dashboard Dark Mode" style="border-radius: 12px; max-width: 80%; border: 1px solid #374151;" />
+   <img src="./assets/preview.png" alt="Preview Dashboard" style="border-radius: 12px; max-width: 80%; border: 1px solid #e5e7eb;" />
 </div>
 
 <br>
@@ -15,7 +13,7 @@ A robust and modern web-based academic monitoring application for **Siakang Unti
 ## Tech Stack
 
 - **Frontend**: Vue 3 + Vite + Tailwind CSS + shadcn-vue (Radix Vue)
-- **Backend**: FastAPI + SQLite + BeautifulSoup4 + Playwright
+- **Backend**: FastAPI + SQLite + [siakang-scrapling](https://github.com/mohfer/siakang-scrapling) (pure-HTTP grades) + Playwright (KRS only)
 - **Notifications**: Telegram Bot API & WhatsApp (WAHA)
 
 ## Key Features
@@ -85,7 +83,7 @@ Access the dashboard at: `http://localhost:3000`
 
 ### Option 2: Manual Installation (Developer)
 
-**Prerequisites:** [uv](https://docs.astral.sh/uv/), Node.js 20+ (uv will manage Python 3.10+ automatically)
+**Prerequisites:** [uv](https://docs.astral.sh/uv/), Node.js 20+ (uv will manage Python 3.11+ automatically)
 
 **Backend Setup**
 
@@ -94,14 +92,16 @@ Copy `.env.example` to `.env` and configure it.
 ```bash
 cp .env.example .env
 uv sync
-uv run playwright install chromium   # browser to bypass Cloudflare
+uv run playwright install chromium   # KRS monitor only (grades use pure HTTP)
 uv run uvicorn server.main:app --reload --port 8000
 ```
 
-> **Note:** The scraper uses Chromium (Playwright) to bypass Siakang's Cloudflare
-> protection. It runs headless on the server without a display. Each active
-> monitoring task launches its own Chromium instance (~150-300MB RAM), so
-> consider server capacity when running multiple tasks.
+> **Note:** Grade monitoring uses the pure-HTTP
+> [siakang-scrapling](https://github.com/mohfer/siakang-scrapling) library — no
+> browser launched. Only the KRS monitor still uses Chromium (Playwright) to
+> bypass Siakang's Cloudflare protection and replay Livewire search requests.
+> Each active **KRS** task launches its own Chromium instance (~150-300MB RAM),
+> so consider server capacity when running multiple KRS tasks.
 > In Docker, the browser is already included in the image, so `playwright install`
 > does not need to be run manually.
 
@@ -116,7 +116,7 @@ pnpm run dev
 ### Running Tests
 
 ```bash
-uv run pytest        # backend API + worker unit tests (43 tests)
+uv run pytest        # backend API + worker unit tests (45 tests)
 ```
 
 ## Usage Guide
@@ -149,4 +149,4 @@ uv run pytest        # backend API + worker unit tests (43 tests)
 
 ## Disclaimer
 
-This application uses Playwright (headless Chromium) for automated browser interaction with the Siakang Untirta website. Since Siakang is protected by Cloudflare anti-bot challenges, traditional HTTP-based scraping no longer works. Playwright executes a real browser instance to handle JavaScript challenges and scrape data. Changes to the Siakang website may affect functionality. Use reasonable monitoring intervals (default 300s) to avoid overloading the campus server.
+Grade monitoring uses the pure-HTTP [siakang-scrapling](https://github.com/mohfer/siakang-scrapling) library to fetch study results from the Siakang Untirta portal. KRS monitoring still uses Playwright (headless Chromium) for automated browser interaction, because it replays Livewire search requests inside the page to carry cookies through Cloudflare. Changes to the Siakang website may affect functionality. Use reasonable monitoring intervals (default 300s) to avoid overloading the campus server.
