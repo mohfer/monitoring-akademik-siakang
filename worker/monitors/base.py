@@ -23,10 +23,28 @@ class BaseMonitor:
     def __init__(self, config, notifier, session=None):
         self.config = config
         self.notifier = notifier
-        self.session = session or BrowserSession()
+        # ponytail: lazy so GradeMonitor (pure HTTP) never launches a browser.
+        # KrsMonitor materializes it on first use (login/fetch).
+        self._session = session
         self.selected_semester_url = None
         self.selected_semester_title = ""
         self.semesters = []
+
+    @property
+    def session(self):
+        if self._session is None:
+            self._session = BrowserSession()
+        return self._session
+
+    @session.setter
+    def session(self, value):
+        self._session = value
+
+    def close(self):
+        """Release transport resources (browser session and/or HTTP client)."""
+        session = getattr(self, "_session", None)
+        if session is not None and hasattr(session, "close"):
+            session.close()
 
     def login(self):
         """Log in to Siakang, reactivating the selected semester if any."""

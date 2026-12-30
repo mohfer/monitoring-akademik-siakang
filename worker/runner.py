@@ -22,5 +22,5 @@ def build_monitor():
 
 def main():
     monitor = build_monitor()
-    atexit.register(monitor.session.close)
+    atexit.register(monitor.close)
     monitor.run()

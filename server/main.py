@@ -16,7 +16,12 @@ import os
 from contextlib import asynccontextmanager
 from typing import List
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Body
+
+# ponytail: so local `uvicorn` (no Docker env injection) sees .env like workers do.
+# Path anchored to repo root — plain load_dotenv() depends on CWD.
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import init_db, get_db_connection
@@ -28,14 +33,15 @@ from .manager import (
 )
 
 try:
-    from scraper_lib import SiakangScraper
+    from siakang import SiakangAuthError, SiakangClient, SiakangError
 except ImportError:  # pragma: no cover - fallback when project root not on sys.path
     import sys
     sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
-        from scraper_lib import SiakangScraper
+        from siakang import SiakangAuthError, SiakangClient, SiakangError
     except ImportError:
-        SiakangScraper = None
+        SiakangClient = None
+        SiakangAuthError = SiakangError = Exception
 
 
 # CORS origins are configurable via env. Wildcard "*" disables credentials:
@@ -191,14 +197,22 @@ def check_semesters(credentials: dict = Body(...)):
     if not login_id or not password:
         raise HTTPException(status_code=400, detail="Missing login_id or password")
         
-    if not SiakangScraper:
+    if not SiakangClient:
         raise HTTPException(status_code=500, detail="Scraper library not loaded")
-        
-    scraper = SiakangScraper(login_id, password)
-    success, msg = scraper.login()
-    
-    if not success:
-        raise HTTPException(status_code=401, detail=f"Login failed: {msg}")
-        
-    semesters = scraper.get_semesters()
+
+    try:
+        with SiakangClient(login_id, password) as client:
+            semesters = [
+                {
+                    "title": s["name"],
+                    "code": s["code"],
+                    "url": f"https://siakang.untirta.ac.id/dashboard/change-semester/{s['id']}",
+                }
+                for s in client.list_semesters()
+            ]
+    except SiakangAuthError as e:
+        raise HTTPException(status_code=401, detail=f"Login failed: {e}")
+    except SiakangError as e:
+        raise HTTPException(status_code=502, detail=f"Siakang upstream error: {e}")
+
     return {"semesters": semesters}

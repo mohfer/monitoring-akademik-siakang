@@ -1,142 +1,201 @@
-"""Grade monitor: detects new/changed grades on the Study Results page."""
+"""Grade monitor: detects new/changed grades on the Study Results page.
+
+Transport is the pure-HTTP ``siakang`` library (siakang-scrapling): no
+browser. ``fetch()`` maps ``SiakangClient.get_grades()`` onto the persisted
+payload shape the change-detection loop has always used, so existing
+``FILE_DATA`` baselines and notification formats stay compatible.
+"""
 
 import json
 import os
+import sys
 import time
 import traceback
+from pathlib import Path
 
-from bs4 import BeautifulSoup
+from siakang import SiakangAuthError, SiakangClient, SiakangError
 
 from ..config import URL_TARGET
 from ..logging_setup import log
 from .base import BaseMonitor
 
 
+def _fmt_score(value):
+    """Format a numeric score the way the portal page did ('95', '79.5')."""
+    if value is None:
+        return "---"
+    return str(int(value)) if float(value).is_integer() else str(value)
+
+
+def _fmt_ip(value):
+    """Format IP/IPK the way the portal page did ('3.91'), or '-' if unset."""
+    if value is None:
+        return "-"
+    return f"{float(value):.2f}"
+
+
 class GradeMonitor(BaseMonitor):
-    """Monitors the 'hasil-studi' page for grade and GPA changes."""
+    """Monitors study results for grade and GPA changes via SiakangClient."""
 
     label = "NILAI"
 
-    def fetch(self):
-        """Fetch grade data using the existing session."""
+    def __init__(self, config, notifier, session=None, client_factory=None):
+        # ponytail: session=None -> BaseMonitor leaves a lazy factory instead of
+        # launching a browser; grades never need one (pure HTTP via SiakangClient).
+        # Only KrsMonitor passes a real session to activate/select semesters.
+        super().__init__(config, notifier, session=session)
+        self._client_factory = client_factory or SiakangClient
+        self._client = None
+        self._session_file = self._derive_session_file()
+        self._profile_name = None
+
+    def _derive_session_file(self):
+        """Per-task cookie file next to FILE_DATA, so workers skip re-login."""
+        file_data = getattr(self.config, "file_data", None)
+        if not file_data:
+            return None
+        path = Path(file_data)
+        return str(path.with_name(f".siakang_session_{path.stem}.json"))
+
+    # -- client lifecycle ---------------------------------------------------
+
+    def _open_client(self):
+        if self._session_file:
+            Path(self._session_file).parent.mkdir(parents=True, exist_ok=True)
+        self._client = self._client_factory(
+            email=self.config.login_id,
+            password=self.config.password,
+            session_file=self._session_file,
+        )
+        return self._client.__enter__()
+
+    def _close_client(self):
+        if self._client is not None:
+            try:
+                self._client.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._client = None
+
+    def ensure_client(self):
+        if self._client is None:
+            log("[INFO] Trying to login to Siakang...")
+            self._open_client()
+            log("[SUCCESS] Login successful.")
+        return self._client
+
+    def close(self):
+        self._close_client()
+        super().close()
+
+    # -- semester resolution --------------------------------------------------
+
+    def _resolve_semester(self):
+        """Resolve the configured semester code to a display title."""
+        code = getattr(self.config, "target_semester_code", None)
+        semesters = []
         try:
-            res = self.session.get(URL_TARGET)
+            semesters = [
+                {
+                    "title": s["name"],
+                    "code": s["code"],
+                    "url": f"https://siakang.untirta.ac.id/dashboard/change-semester/{s['id']}",
+                }
+                for s in self.ensure_client().list_semesters()
+            ]
+        except Exception as e:
+            log(f"[WARNING] Failed to fetch semester list: {e}")
+        self.semesters = semesters
 
-            if res.status_code != 200:
-                log(f"[WARNING] Campus server returned abnormal response: {res.status_code}")
-                return []
+        if code:
+            for sem in semesters:
+                if sem["code"] == code:
+                    self.selected_semester_title = sem["title"]
+                    self.selected_semester_url = sem["url"]
+                    log(f"[SUCCESS] Selected Semester: {sem['title']}")
+                    return
+            log(f"[ERROR] Semester with code '{code}' not found. Using default.")
+        else:
+            log("[INFO] Using current active semester (no changes).")
 
-            soup_target = BeautifulSoup(res.text, 'html.parser')
+    def run(self):
+        """Open the HTTP client, resolve the semester, then enter the loop."""
+        run_once = "--run-once" in sys.argv
+        log(f"[INFO] Siakang Academic Monitoring ({self.label}) Started... "
+            f"{'(Run Once Mode)' if run_once else ''}")
+        try:
+            self.ensure_client()
+        except SiakangAuthError as e:
+            log(f"[ERROR] Login failed: {e}")
+            log("[ERROR] Initial login failed. Stopping script.")
+            return
+        except SiakangError as e:
+            log(f"[ERROR] Login failed: {e}")
+            log("[ERROR] Initial login failed. Stopping script.")
+            return
 
+        self._resolve_semester()
+        self.loop(run_once)
+
+    # -- fetching -------------------------------------------------------------
+
+    def _student_name(self):
+        """Profile name via SiakangClient.get_biodata(); cached on success only."""
+        if self._profile_name is None:
             try:
-                hitung_ips_link = None
-                for a_tag in soup_target.find_all('a'):
-                    if "Hitung IPS" in a_tag.get_text():
-                        hitung_ips_link = a_tag['href']
-                        break
-
-                if hitung_ips_link:
-                    log("[INFO] Running IPS calculation process...")
-                    self.session.get(hitung_ips_link)
-                    res = self.session.get(URL_TARGET)
-                    soup_target = BeautifulSoup(res.text, 'html.parser')
+                biodata = self.ensure_client().get_biodata(tab_keys=["biodata"])
+                self._profile_name = (biodata.get("biodata") or {}).get("nama") or "-"
             except Exception as e:
-                log(f"[WARNING] Failed to run IPS calculation: {e}")
+                log(f"[WARNING] Failed to fetch biodata name: {e}")
+                return "-"
+        return self._profile_name
 
-            tbody = soup_target.find('tbody')
-
-            if not tbody:
-                if "auth/login" in res.url:
-                    log("[WARNING] Session expired (Redirect to login).")
-                else:
-                    log("[WARNING] Table not found (Session hung/error page).")
-
-                log("[INFO] Forcing re-login to refresh session...")
-                if self.login():
-                    res = self.session.get(URL_TARGET)
-                    soup_target = BeautifulSoup(res.text, 'html.parser')
-                    tbody = soup_target.find('tbody')
-
-                if not tbody:
-                    log("[ERROR] Still failed to get table after re-login. Server may be down.")
-                    return []
-
-            results = []
-            rows = tbody.find_all('tr')
-            total_sks = 0
-
-            for row in rows:
-                cols = row.find_all('td')
-                if len(cols) >= 6 and not row.get('class'):
-                    matkul_cell = cols[2]
-
-                    sks_val = 0
-                    for badge in matkul_cell.find_all('span', class_='badge'):
-                        badge_text = badge.get_text(strip=True)
-                        if "SKS" in badge_text:
-                            try:
-                                sks_val = int(badge_text.replace("SKS", "").strip())
-                            except ValueError:
-                                pass
-                        badge.decompose()
-
-                    total_sks += sks_val
-                    matkul = matkul_cell.get_text(strip=True)
-
-                    col_nilai = cols[4]
-                    col_mutu = cols[5]
-
-                    is_placeholder = "placeholder" in str(col_nilai)
-                    is_empty = not col_nilai.get_text(strip=True)
-
-                    results.append({
-                        "matkul": matkul,
-                        "sks": sks_val,
-                        "nilai": "---" if (is_placeholder or is_empty) else col_nilai.get_text(strip=True),
-                        "mutu": "---" if (is_placeholder or is_empty) else col_mutu.get_text(strip=True),
-                    })
-
-            ip_val = "-"
-            ipk_val = "-"
+    def fetch(self):
+        """Fetch grade data via SiakangClient.get_grades(), mapped to the
+        persisted shape {nama, nim, ips, ipk, total_sks, nilai: [...]}."""
+        try:
+            result = self.ensure_client().get_grades(
+                semester=getattr(self.config, "target_semester_code", None) or None
+            )
+        except SiakangAuthError:
+            log("[WARNING] Session expired. Re-login and retrying once...")
+            self._close_client()
             try:
-                for p in soup_target.find_all('p'):
-                    text = p.get_text(strip=True)
-                    if "IP :" in text and "IPK" not in text:
-                        ip_val = text.split(":")[-1].strip()
-                    elif "IPK :" in text:
-                        ipk_val = text.split(":")[-1].strip()
+                result = self.ensure_client().get_grades(
+                    semester=getattr(self.config, "target_semester_code", None) or None
+                )
             except Exception as e:
-                log(f"[WARNING] Failed to parse GPA/CGPA: {e}")
-
-            user_name = "-"
-            user_nim = self.config.login_id
-
-            try:
-                name_elem = soup_target.select_one('.pro-user-name')
-                if name_elem:
-                    user_name = name_elem.get_text(strip=True)
-                else:
-                    user_box_name = soup_target.select_one('.user-box .dropdown-toggle')
-                    if user_box_name:
-                        user_name = user_box_name.get_text(strip=True)
-
-                user_name = user_name.replace("", "").strip()
-
-            except Exception as e:
-                log(f"[WARNING] Failed to parse user name: {e}")
-
-            return {
-                "nama": user_name,
-                "nim": user_nim,
-                "ips": ip_val,
-                "ipk": ipk_val,
-                "total_sks": total_sks,
-                "nilai": results,
-            }
-
+                log(f"[ERROR] Failed to fetch grades after re-login: {e}")
+                return None
+        except SiakangError as e:
+            log(f"[ERROR] Failed to fetch grades: {e}")
+            return None
         except Exception as e:
             log(f"[ERROR] Critical error in get_data: {e}")
             return None
+
+        courses = []
+        total_sks = 0
+        for c in result.get("courses", []):
+            credits = c.get("credits") or 0
+            total_sks += credits
+            name = c.get("name", "")
+            code = c.get("code", "")
+            courses.append({
+                "matkul": f"{name} ({code})" if code else name,
+                "sks": credits,
+                "nilai": _fmt_score(c.get("score")),
+                "mutu": c.get("letter") or "---",
+            })
+
+        return {
+            "nama": self._student_name(),
+            "nim": self.config.login_id,
+            "ips": _fmt_ip(result.get("ip")),
+            "ipk": _fmt_ip(result.get("ipk")),
+            "total_sks": total_sks,
+            "nilai": courses,
+        }
 
     def _grade_message(self, cur, with_grades=True):
         """Build a grade notification. If with_grades=False, omit scores."""
