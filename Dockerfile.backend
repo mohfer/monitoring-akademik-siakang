@@ -5,7 +5,7 @@ WORKDIR /app
 # Install Playwright browsers to a shared path readable by the non-root runtime user.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl git libatomic1 && rm -rf /var/lib/apt/lists/*
 
 RUN pip install uv
 
