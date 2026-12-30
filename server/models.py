@@ -3,7 +3,6 @@
 Defines data structures for:
 - API Response wrapper (Generic)
 - Task creation and update payloads
-- Task response model
 
 Uses Pydantic for automatic validation.
 """
@@ -43,16 +42,3 @@ class TaskUpdate(BaseModel):
     whatsapp_number: Optional[str] = None
     notify_without_grades_telegram: Optional[bool] = None
     notify_without_grades_whatsapp: Optional[bool] = None
-
-class TaskResponse(BaseModel):
-    id: int
-    name: str
-    login_id: str
-    target_semester_code: Optional[str]
-    interval: int
-    status: str
-    pid: Optional[int]
-    monitor_type: str
-    target_courses: Optional[str]
-    notify_without_grades_telegram: bool = False
-    notify_without_grades_whatsapp: bool = False
