@@ -2,7 +2,7 @@
 name = "monitoring-akademik-siakang"
 version = "0.1.0"
 description = "Monitoring Akademik Siakang Untirta"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi",
     "uvicorn",
@@ -12,7 +12,8 @@ dependencies = [
     "beautifulsoup4",
     "python-dotenv",
     "colorama",
-    "playwright==1.60.0",
+    "playwright>=1.62.0",
+    "siakang-scrapling",
 ]
 
 [dependency-groups]
@@ -23,3 +24,6 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+siakang-scrapling = { git = "https://github.com/mohfer/siakang-scrapling", rev = "eb169586c5e7bf793e911c5e009289e8a7f070fa" }
