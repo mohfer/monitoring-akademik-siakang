@@ -1,5 +1,5 @@
 <script setup>
-import { ref, nextTick } from 'vue'
+import { ref } from 'vue'
 import axios from 'axios'
 import Button from './ui/Button.vue'
 import { Lock, AlertCircle } from 'lucide-vue-next'
