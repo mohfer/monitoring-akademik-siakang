@@ -8,8 +8,6 @@ executes the Cloudflare JavaScript challenge.
 Components:
 - BrowserSession: Chromium wrapper that mimics requests.Session interface
   (`.get()`, `.post()`, `.headers`) to minimize changes in main.py.
-- SiakangScraper: used by API endpoint `/check-semesters` for login validation
-  and fetching semester list.
 
 Headless note: Cloudflare here rejects chrome-headless-shell (old Playwright
 headless mode), but allows `channel="chromium"` (new headless).
@@ -21,7 +19,6 @@ import json
 import socket
 import time
 
-from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
 # Force IPv4 for socket-based connections (e.g. requests for notifications).
@@ -33,7 +30,6 @@ socket.getaddrinfo = getaddrinfo_ipv4
 
 BASE_URL = "https://siakang.untirta.ac.id"
 URL_LOGIN = f"{BASE_URL}/auth/login"
-URL_LIST_SEMESTER = f"{BASE_URL}/dashboard/list-semester"
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -172,61 +168,3 @@ class BrowserSession:
         self._ctx = self._browser = self._pw = self.page = None
 
 
-class SiakangScraper:
-    """Login validation + fetch semester list. Used by API endpoint."""
-
-    def __init__(self, login_id, password):
-        self.login_id = login_id
-        self.password = password
-        self.session = BrowserSession()
-
-    def login(self):
-        success, msg = self.session.login(self.login_id, self.password)
-        if not success:
-            self.session.close()
-        return success, msg
-
-    def get_semesters(self):
-        """Fetch all semesters with pagination support.
-
-        Returns:
-            list: List of dicts with keys 'title', 'code', and 'url'.
-        """
-        semesters = []
-        current_url = URL_LIST_SEMESTER
-        try:
-            while current_url:
-                res = self.session.get(current_url)
-                if res.status_code != 200:
-                    break
-
-                soup = BeautifulSoup(res.text, "html.parser")
-                cards = soup.find_all("div", class_="col-12 col-md-6 col-lg-4")
-                for card in cards:
-                    title_elm = card.find("h5", class_="card-title")
-                    if not title_elm:
-                        continue
-                    title = title_elm.get_text(strip=True)
-
-                    code_elm = card.find("p", class_="card-text")
-                    code = (
-                        code_elm.get_text(strip=True).replace("Kode Semester #", "")
-                        if code_elm
-                        else ""
-                    )
-
-                    link_elm = card.find("a", class_="btn-primary")
-                    url = link_elm["href"] if link_elm else None
-
-                    if title and code:
-                        semesters.append({"title": title, "code": code, "url": url})
-
-                next_link = soup.find("a", rel="next")
-                current_url = (
-                    next_link["href"]
-                    if next_link and next_link.has_attr("href")
-                    else None
-                )
-        finally:
-            self.session.close()
-        return semesters
