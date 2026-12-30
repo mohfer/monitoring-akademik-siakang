@@ -26,3 +26,4 @@ logs/
 .env
 tasks.db
 last_values_*.json
+**/.siakang_session_*.json

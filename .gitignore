@@ -69,3 +69,6 @@ logs/
 # Local tooling artifacts (agents/skills)
 .agents/
 skills-lock.json
+
+# Siakang session cookies (live credentials, written by siakang-scrapling)
+.siakang_session_*.json
